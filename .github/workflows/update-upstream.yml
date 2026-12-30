@@ -1,0 +1,51 @@
+name: Build new brow6el releases
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '13 */6 * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: brow6el-release
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out packaging
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Pin the latest stable release
+        run: ./scripts/update-upstream.sh
+
+      - name: Publish the package revision
+        run: |
+          version=$(awk '$1 == "Version:" {print $2; exit}' brow6el.spec)
+          release=$(awk '$1 == "Release:" {print $2; exit}' brow6el.spec)
+          tag="brow6el-$version-${release%%%*}"
+          [[ $tag =~ ^brow6el-[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$ ]]
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          if ! git diff --quiet -- brow6el.spec; then
+            git add brow6el.spec
+            git commit -m "Update brow6el to $version"
+            git push origin HEAD:main
+          elif (( $(date +%s) - $(git log -1 --format=%ct) > 45 * 86400 )); then
+            git commit --allow-empty -m "Keep upstream release checks active"
+            git push origin HEAD:main
+          fi
+
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            echo "COPR tag $tag already exists."
+            exit 0
+          fi
+          git tag "$tag"
+          git push origin "refs/tags/$tag"
